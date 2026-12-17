@@ -58,6 +58,7 @@ import (
 // +kubebuilder:rbac:groups=security.openshift.io,resources=securitycontextconstraints,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=security.openshift.io,resources=securitycontextconstraints,resourceNames=privileged;bpfman-restricted,verbs=use
 // +kubebuilder:rbac:groups=monitoring.coreos.com,resources=servicemonitors,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingadmissionpolicies;validatingadmissionpolicybindings,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups=core,resources=namespaces,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=pods;endpoints;secrets,verbs=get;list;watch
@@ -194,6 +195,12 @@ func (r *BpfmanConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 	if err := r.reconcileSCC(ctx, bpfmanConfig); err != nil {
 		return ctrl.Result{}, err
+	}
+
+	if placementPolicyAPIServed(r.RESTMapper()) {
+		if err := reconcilePlacementPolicy(ctx, r.Client); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	if err := r.reconcileStandardDS(ctx, bpfmanConfig); err != nil {
