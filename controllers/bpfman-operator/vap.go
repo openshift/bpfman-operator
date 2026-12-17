@@ -3,12 +3,16 @@ package bpfmanoperator
 import (
 	"context"
 
+	"github.com/go-logr/logr"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+
+	"github.com/bpfman/bpfman-operator/apis/v1alpha1"
 )
 
 const (
@@ -28,23 +32,32 @@ const (
 
 // placementPolicyAPIServed reports whether the cluster serves
 // ValidatingAdmissionPolicy. It is served from OpenShift 4.17 (Kubernetes 1.30).
-func placementPolicyAPIServed(mapper meta.RESTMapper) bool {
+// Only a missing kind reports false; any other lookup error is returned.
+func placementPolicyAPIServed(mapper meta.RESTMapper) (bool, error) {
 	_, err := mapper.RESTMapping(schema.GroupKind{
 		Group: "admissionregistration.k8s.io",
 		Kind:  "ValidatingAdmissionPolicy",
 	}, "v1")
-	return err == nil
+	if meta.IsNoMatchError(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // reconcilePlacementPolicy creates or updates the placement policy and its
-// binding. An existing policy of the same name that this operator does not
-// own is taken over.
-func reconcilePlacementPolicy(ctx context.Context, c client.Client) error {
+// binding, both controlled by owner. An existing object of the same name that
+// this operator does not own is taken over, and the takeover is logged.
+func reconcilePlacementPolicy(ctx context.Context, c client.Client, owner *v1alpha1.Config, logger logr.Logger) error {
 	policy := &admissionregistrationv1.ValidatingAdmissionPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: placementPolicyName},
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, c, policy, func() error {
-		setManagedBy(&policy.ObjectMeta)
+		if err := claimObject(policy, "ValidatingAdmissionPolicy", owner, c.Scheme(), logger); err != nil {
+			return err
+		}
 		policy.Spec = admissionregistrationv1.ValidatingAdmissionPolicySpec{
 			FailurePolicy: ptrTo(admissionregistrationv1.Fail),
 			MatchConstraints: &admissionregistrationv1.MatchResources{
@@ -80,7 +93,9 @@ func reconcilePlacementPolicy(ctx context.Context, c client.Client) error {
 		ObjectMeta: metav1.ObjectMeta{Name: placementPolicyName},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, c, binding, func() error {
-		setManagedBy(&binding.ObjectMeta)
+		if err := claimObject(binding, "ValidatingAdmissionPolicyBinding", owner, c.Scheme(), logger); err != nil {
+			return err
+		}
 		binding.Spec = admissionregistrationv1.ValidatingAdmissionPolicyBindingSpec{
 			PolicyName:        placementPolicyName,
 			ValidationActions: []admissionregistrationv1.ValidationAction{admissionregistrationv1.Deny},
@@ -90,11 +105,20 @@ func reconcilePlacementPolicy(ctx context.Context, c client.Client) error {
 	return err
 }
 
-func setManagedBy(meta *metav1.ObjectMeta) {
-	if meta.Labels == nil {
-		meta.Labels = map[string]string{}
+// claimObject marks obj as managed by the operator and makes owner its
+// controller. A pre-existing object without the managed-by label is logged as a
+// takeover before it is labelled.
+func claimObject(obj client.Object, kind string, owner *v1alpha1.Config, scheme *runtime.Scheme, logger logr.Logger) error {
+	if obj.GetResourceVersion() != "" && obj.GetLabels()[managedByLabel] != managedByValue {
+		logger.Info("taking over a pre-existing object not managed by the operator", "kind", kind, "name", obj.GetName())
 	}
-	meta.Labels[managedByLabel] = managedByValue
+	labels := obj.GetLabels()
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	labels[managedByLabel] = managedByValue
+	obj.SetLabels(labels)
+	return controllerutil.SetControllerReference(owner, obj, scheme)
 }
 
 func ptrTo[T any](v T) *T {
