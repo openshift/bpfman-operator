@@ -1,0 +1,29 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: bpfapplication-placement
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["bpfman.io"]
+      apiVersions: ["*"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["bpfapplications"]
+  matchConditions:
+  - name: create-or-spec-change
+    expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+  validations:
+  - expression: >-
+      has(namespaceObject.metadata.labels) &&
+      'bpfman.io/allow-namespaced-apps' in namespaceObject.metadata.labels &&
+      namespaceObject.metadata.labels['bpfman.io/allow-namespaced-apps'] == 'true'
+    message: "BpfApplication instances may only be created or changed in a namespace labelled bpfman.io/allow-namespaced-apps=true."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: bpfapplication-placement
+spec:
+  policyName: bpfapplication-placement
+  validationActions: [Deny]
