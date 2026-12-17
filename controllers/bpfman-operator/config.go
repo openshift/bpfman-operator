@@ -24,6 +24,7 @@ import (
 	"os"
 	"strings"
 
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -75,6 +76,9 @@ type BpfmanConfigReconciler struct {
 	CsiDriverDS          string
 	IsOpenshift          bool
 	HasMonitoring        bool
+	// vapSupported is set once in SetupWithManager, from whether the cluster
+	// serves ValidatingAdmissionPolicy.
+	vapSupported bool
 }
 
 // SetupWithManager sets up the controller with the Manager.
@@ -146,6 +150,21 @@ func (r *BpfmanConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				builder.WithPredicates(resourcePredicate(internal.BpfmanControllerServiceMonitorName)))
 	}
 
+	vapSupported, err := placementPolicyAPIServed(mgr.GetRESTMapper())
+	if err != nil {
+		return err
+	}
+	r.vapSupported = vapSupported
+	if vapSupported {
+		setup = setup.
+			Owns(
+				&admissionregistrationv1.ValidatingAdmissionPolicy{},
+				builder.WithPredicates(resourcePredicate(placementPolicyName))).
+			Owns(
+				&admissionregistrationv1.ValidatingAdmissionPolicyBinding{},
+				builder.WithPredicates(resourcePredicate(placementPolicyName)))
+	}
+
 	return setup.Complete(r)
 }
 
@@ -197,12 +216,6 @@ func (r *BpfmanConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, err
 	}
 
-	if placementPolicyAPIServed(r.RESTMapper()) {
-		if err := reconcilePlacementPolicy(ctx, r.Client); err != nil {
-			return ctrl.Result{}, err
-		}
-	}
-
 	if err := r.reconcileStandardDS(ctx, bpfmanConfig); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -233,6 +246,12 @@ func (r *BpfmanConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 	if err := r.reconcileNamespace(ctx, bpfmanConfig); err != nil {
 		return ctrl.Result{}, err
+	}
+
+	if r.vapSupported {
+		if err := reconcilePlacementPolicy(ctx, r.Client, bpfmanConfig, r.Logger); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	return ctrl.Result{}, nil
