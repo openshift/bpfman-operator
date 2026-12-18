@@ -1,3 +1,6 @@
+# No-op change: comment only, added to trigger the bundle build and
+# enterprise-contract validation against release-0.6 at HEAD.
+# Safe to revert; see the PR description for details.
 apiVersion: tekton.dev/v1
 kind: Pipeline
 metadata:
