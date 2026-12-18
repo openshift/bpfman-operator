@@ -1,1 +1,1 @@
-registry.redhat.io/bpfman/bpfman-rhel9-operator@sha256:94196c261aa218156328f4be503236fe97aba72ac552eb3fd2a60861c065009f
+registry.redhat.io/bpfman/bpfman-rhel9-operator@sha256:bf8a77a417f7781dafcc5340a128694b2388bcf3b832d0e4b294dc4e23390867
