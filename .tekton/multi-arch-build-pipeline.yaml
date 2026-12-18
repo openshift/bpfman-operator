@@ -1,3 +1,6 @@
+# No-op change: comment only, added to trigger a full Konflux build and
+# enterprise-contract validation cycle against release-0.6 at HEAD.
+# Safe to revert; see the PR description for details.
 apiVersion: tekton.dev/v1
 kind: Pipeline
 metadata:
