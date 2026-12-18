@@ -59,7 +59,6 @@ import (
 // +kubebuilder:rbac:groups=security.openshift.io,resources=securitycontextconstraints,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=security.openshift.io,resources=securitycontextconstraints,resourceNames=privileged;bpfman-restricted,verbs=use
 // +kubebuilder:rbac:groups=monitoring.coreos.com,resources=servicemonitors,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingadmissionpolicies;validatingadmissionpolicybindings,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups=core,resources=namespaces,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=pods;endpoints;secrets,verbs=get;list;watch
@@ -156,12 +155,16 @@ func (r *BpfmanConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	r.vapSupported = vapSupported
 	if vapSupported {
+		// The policy and binding are owned by the BpfApplication CRD, not by
+		// the Config, so changes are mapped back to the Config.
 		setup = setup.
-			Owns(
+			Watches(
 				&admissionregistrationv1.ValidatingAdmissionPolicy{},
+				handler.EnqueueRequestsFromMapFunc(placementPolicyConfigRequest),
 				builder.WithPredicates(resourcePredicate(placementPolicyName))).
-			Owns(
+			Watches(
 				&admissionregistrationv1.ValidatingAdmissionPolicyBinding{},
+				handler.EnqueueRequestsFromMapFunc(placementPolicyConfigRequest),
 				builder.WithPredicates(resourcePredicate(placementPolicyName)))
 	}
 
@@ -203,58 +206,62 @@ func (r *BpfmanConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, nil
 	}
 
-	// Normal reconciliation - safe to create/update resources.
-	if err := r.reconcileCM(ctx, bpfmanConfig); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	if err := r.reconcileCSIDriver(ctx, bpfmanConfig); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	if err := r.reconcileSCC(ctx, bpfmanConfig); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	if err := r.reconcileStandardDS(ctx, bpfmanConfig); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	if err := r.reconcileMetricsProxyDS(ctx, bpfmanConfig); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	if err := r.reconcileMetricsServices(ctx, bpfmanConfig); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	if err := r.reconcileServiceMonitors(ctx, bpfmanConfig); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	if err := r.reconcileAgentMetricsServiceAnnotation(ctx, bpfmanConfig); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	if err := r.reconcileOpenShiftRBAC(ctx, bpfmanConfig); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	if err := r.reconcilePrometheusRBAC(ctx, bpfmanConfig); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	if err := r.reconcileNamespace(ctx, bpfmanConfig); err != nil {
-		return ctrl.Result{}, err
-	}
-
+	// The placement policy is applied first. If it fails, the other resources are
+	// not reconciled, so the daemon is not created without admission in place.
 	if r.vapSupported {
-		if err := reconcilePlacementPolicy(ctx, r.Client, bpfmanConfig, r.Logger); err != nil {
+		if err := ensurePlacementPolicy(ctx, r.Client); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
+	return ctrl.Result{}, r.reconcileBpfmanResources(ctx, bpfmanConfig)
+}
 
-	return ctrl.Result{}, nil
+// reconcileBpfmanResources creates or updates the bpfman resources owned by the Config.
+func (r *BpfmanConfigReconciler) reconcileBpfmanResources(ctx context.Context, bpfmanConfig *v1alpha1.Config) error {
+	if err := r.reconcileCM(ctx, bpfmanConfig); err != nil {
+		return err
+	}
+
+	if err := r.reconcileCSIDriver(ctx, bpfmanConfig); err != nil {
+		return err
+	}
+
+	if err := r.reconcileSCC(ctx, bpfmanConfig); err != nil {
+		return err
+	}
+
+	if err := r.reconcileStandardDS(ctx, bpfmanConfig); err != nil {
+		return err
+	}
+
+	if err := r.reconcileMetricsProxyDS(ctx, bpfmanConfig); err != nil {
+		return err
+	}
+
+	if err := r.reconcileMetricsServices(ctx, bpfmanConfig); err != nil {
+		return err
+	}
+
+	if err := r.reconcileServiceMonitors(ctx, bpfmanConfig); err != nil {
+		return err
+	}
+
+	if err := r.reconcileAgentMetricsServiceAnnotation(ctx, bpfmanConfig); err != nil {
+		return err
+	}
+
+	if err := r.reconcileOpenShiftRBAC(ctx, bpfmanConfig); err != nil {
+		return err
+	}
+
+	if err := r.reconcilePrometheusRBAC(ctx, bpfmanConfig); err != nil {
+		return err
+	}
+
+	if err := r.reconcileNamespace(ctx, bpfmanConfig); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (r *BpfmanConfigReconciler) reconcileCM(ctx context.Context, bpfmanConfig *v1alpha1.Config) error {
