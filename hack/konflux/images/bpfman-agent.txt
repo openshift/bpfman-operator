@@ -1,1 +1,1 @@
-registry.redhat.io/bpfman/bpfman-agent@sha256:9832405bd389573de7b9dc81217bcf86fe19b86571e65810ab69bd94df09336a
+registry.redhat.io/bpfman/bpfman-agent@sha256:d3f87aadeb0da1f76ac72166e78d41d3c5973dc1acd5749b407f6df23e4a22cf
