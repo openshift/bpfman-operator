@@ -67,7 +67,7 @@ export BPFMAN_AGENT_IMG
 export BPFMAN_OPERATOR_IMG
 
 # ENVTEST_K8S_VERSION refers to the version of kubebuilder assets to be downloaded by envtest binary.
-ENVTEST_K8S_VERSION = 1.25.0
+ENVTEST_K8S_VERSION = 1.35.0
 K8S_CODEGEN_VERSION = v0.34.3
 
 .DEFAULT_GOAL := help
@@ -324,7 +324,9 @@ lint: prereqs ## Run linter (golangci-lint).
 
 .PHONY: test
 test: fmt envtest ## Run Unit tests.
-	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test ./... -coverprofile cover.out
+	@set -e; assets="$$($(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)"; \
+	test -n "$$assets" || { echo "envtest assets not found" >&2; exit 1; }; \
+	KUBEBUILDER_ASSETS="$$assets" go test ./... -coverprofile cover.out
 
 
 .PHONY: test-integration

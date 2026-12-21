@@ -172,8 +172,11 @@ func reconcileBpfApplication[T BpfProgOper, TL BpfProgListOper[T]](
 func (r *ReconcilerCommon[T, TL]) removeFinalizer(ctx context.Context, bpfApp client.Object, finalizer string) (ctrl.Result, error) {
 	r.Logger.Info("Calling KubeAPI to delete Program Finalizer", "Type", bpfApp.GetObjectKind().GroupVersionKind().Kind, "Name", bpfApp.GetName())
 
+	orig := bpfApp.DeepCopyObject().(client.Object)
 	if changed := controllerutil.RemoveFinalizer(bpfApp, finalizer); changed {
-		err := r.Update(ctx, bpfApp)
+		// Patch only metadata.finalizers. A full Update would also send the typed
+		// spec, which can differ from the stored spec and be denied by admission.
+		err := r.Patch(ctx, bpfApp, client.MergeFromWithOptions(orig, client.MergeFromWithOptimisticLock{}))
 		if err != nil {
 			r.Logger.Error(err, "failed to remove bpfApp Finalizer")
 			return ctrl.Result{RequeueAfter: retryDurationOperator}, nil
@@ -184,10 +187,11 @@ func (r *ReconcilerCommon[T, TL]) removeFinalizer(ctx context.Context, bpfApp cl
 }
 
 func (r *ReconcilerCommon[T, TL]) addFinalizer(ctx context.Context, app client.Object, finalizer string) (ctrl.Result, error) {
+	orig := app.DeepCopyObject().(client.Object)
 	controllerutil.AddFinalizer(app, finalizer)
 
 	r.Logger.Info("Calling KubeAPI to add Program Finalizer", "Type", app.GetObjectKind().GroupVersionKind().Kind, "Name", app.GetName())
-	err := r.Update(ctx, app)
+	err := r.Patch(ctx, app, client.MergeFromWithOptions(orig, client.MergeFromWithOptimisticLock{}))
 	if err != nil {
 		r.Logger.V(1).Info("failed adding bpfman-operator finalizer to Program...requeuing")
 		return ctrl.Result{RequeueAfter: retryDurationOperator}, nil
